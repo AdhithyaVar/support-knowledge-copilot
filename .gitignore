@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.egg-info/
+venv/
+.venv/
+
+# Data / indexes (regenerate via scripts/ingest.py, don't commit)
+chroma_db/
+outputs/
+
+# Secrets
+.env
+*.key
+
+# OS
+.DS_Store
+Thumbs.db

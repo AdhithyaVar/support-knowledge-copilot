@@ -1,0 +1,73 @@
+# Support Knowledge Copilot — Configuration
+# All tuneable parameters live here. Zero magic numbers in source code.
+
+ingestion:
+  docs_dir: "docs"
+  chunk_strategy: "hybrid"              # heading_based | fixed_size | hybrid
+  chunk_size: 512                       # target tokens per chunk
+  chunk_overlap: 50                     # token overlap between adjacent chunks
+  supported_extensions: [".md", ".txt", ".pdf"]
+  chroma_persist_dir: "./chroma_db"
+  bm25_index_path: "./chroma_db/bm25_index.pkl"  # co-locate with chromadb
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  embedding_batch_size: 32
+
+retrieval:
+  dense_top_k: 20                       # ChromaDB candidates before fusion
+  sparse_top_k: 20                      # BM25 candidates before fusion
+  rrf_k: 60                             # RRF denominator constant (60 = standard)
+  rrf_weights:
+    dense: 0.5
+    sparse: 0.5
+  rerank_top_k: 5                       # Final top-k after cross-encoder reranking
+  reranker_model: "BAAI/bge-reranker-base"
+  reranker_batch_size: 8
+
+generation:
+  # Set LLM_PROVIDER env var to override: "groq" | "ollama" | "openai"
+  llm_provider: "groq"
+  groq_model: "llama-3.3-70b-versatile"
+  ollama_model: "mistral:7b-instruct-q4_K_M"
+  ollama_base_url: "http://localhost:11434"
+  max_tokens: 1024
+  temperature: 0.1                      # Low temp = more factual, less creative
+
+verification:
+  # Reuses reranker model — relevance scoring of claim vs chunk text, NOT
+  # true entailment (bge-reranker-base has no explicit contradiction concept).
+  nli_model: "BAAI/bge-reranker-base"
+  # Empirically recalibrated from 0.5 -> 0.65 after an adversarial test
+  # (verify_adversarial.py) showed 0.5 does not discriminate: three
+  # deliberately false (claim, chunk) pairs scored 0.500-0.513 (right at
+  # the sigmoid zero-logit boundary) while one genuinely correct pair
+  # scored 0.7304. 0.65 correctly separates all 4 known prose cases.
+  entailment_threshold: 0.65           # Prose chunks: above = supported
+  # SECOND empirical finding (Phase 4 real eval, 40 questions): the 0.65
+  # prose threshold produced false negatives on citations sourced from
+  # markdown tables/bulleted lists -- 3 genuinely correct citations from
+  # a pricing table scored only 0.516-0.635, below 0.65, despite the
+  # cited facts being verbatim present. bge-reranker-base appears to
+  # systematically underscore structured/tabular evidence vs prose,
+  # independent of correctness. Fix: a separate, lower threshold applied
+  # ONLY when the cited chunk looks like a table or list (see
+  # verifier.looks_like_structured_content). Calibrated against a real
+  # table + a real wrong-fact-in-a-table adversarial case -- NOT a guess.
+  # Known incomplete: does not fix a plain-prose negation-phrasing case
+  # (see verifier.py docstring) -- disclosed, not chased further.
+  structured_content_threshold: 0.55    # Table/list chunks: above = supported
+  confidence_weights:
+    retrieval_score: 0.4               # α — best RRF score of top chunk
+    citation_validity: 0.4             # β — fraction of citations that pass NLI
+    completeness: 0.2                  # γ — LLM self-reported completeness flag
+  no_answer_threshold: 0.35            # Confidence below this → trigger abstention
+
+eval:
+  qa_path: "eval_data/qa_pairs.json"
+  strategies: ["dense_only", "sparse_only", "hybrid"]
+  report_output: "outputs/eval_report.md"
+  top_k_eval: 5                        # k for hit-rate and MRR calculation
+
+logging:
+  level: "INFO"
+  format: "pretty"                     # pretty | json
+  log_retrieval_scores: true           # Log per-chunk scores for debugging

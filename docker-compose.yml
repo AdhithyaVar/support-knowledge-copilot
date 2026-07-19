@@ -1,0 +1,81 @@
+# Two services: api (FastAPI) and ui (Streamlit).
+#
+# DEVIATION FROM THE ORIGINAL 3-SERVICE SPEC, DISCLOSED: the original project
+# checklist envisioned "API + UI + ChromaDB" as three containers. This build
+# uses ChromaDB's embedded PersistentClient mode (a local file-backed store,
+# not a client-server database) rather than the standalone ChromaDB server —
+# a deliberate choice made in Phase 1 for a 72-chunk corpus that doesn't need
+# a dedicated vector DB service. Consequence: ChromaDB runs *inside* the api
+# container against a bind-mounted directory, not as its own service. This
+# is simpler and correct at this scale; if the corpus grew to require
+# concurrent multi-process access to the vector store, switching to
+# chromadb.HttpClient + a standalone `chromadb/chroma` service would be the
+# next step (not implemented here).
+#
+# PREREQUISITE: run `python scripts/ingest.py --source docs/ --rebuild` on the
+# host at least once before `docker-compose up` — the ./chroma_db bind mount
+# needs to already contain data. See README.md.
+#
+# HOST HF CACHE BIND MOUNT (replaces an earlier named-volume approach):
+# every prior docker-compose attempt stalled or was OOM-killed at the exact
+# same point — downloading bge-reranker-base's ~1.1GB model.safetensors
+# file from inside the WSL2/Docker network. Reproducible across multiple
+# independent sessions, not random flakiness. The host machine already has
+# both models fully cached (that's why local venv runs are fast) — so
+# instead of re-downloading into an empty Docker volume over an apparently
+# slow/unreliable in-container network path, bind-mount the HOST's actual
+# HuggingFace cache directly. The container then reads already-downloaded
+# files straight off disk; no network call happens at all for models that
+# are already cached on the host. Requires the host to have already run
+# ingest.py / any script that loaded these models at least once locally
+# (which this project's setup already assumes).
+#
+# If ${USERPROFILE} interpolation misbehaves for your docker-compose
+# version, replace it with the literal path, e.g.:
+#   C:/Users/<you>/.cache/huggingface:/root/.cache/huggingface
+
+services:
+  api:
+    build: .
+    image: support-knowledge-copilot:latest
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./docs:/app/docs
+      - ./chroma_db:/app/chroma_db
+      - ./eval_data:/app/eval_data
+      - ./outputs:/app/outputs
+      - ./config.yaml:/app/config.yaml
+      - ${USERPROFILE}/.cache/huggingface:/root/.cache/huggingface
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+    env_file:
+      - .env
+    healthcheck:
+      # Uses httpx (already a project dependency) instead of curl/wget,
+      # which aren't installed in the slim image and would need an extra
+      # apt-get layer just for a healthcheck.
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health').raise_for_status()"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+      # Still generous even with the bind-mounted cache: loading two
+      # transformer models into memory on CPU, plus opening ChromaDB and
+      # initializing the Groq client, is real work — just no longer
+      # gated on network download speed. If this is STILL insufficient,
+      # that's strong evidence the earlier OOM (exit 137) suspicion was
+      # correct and the WSL2 memory ceiling genuinely needs raising.
+      start_period: 180s
+
+  ui:
+    build: .
+    image: support-knowledge-copilot:latest
+    command: streamlit run ui/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
+    ports:
+      - "8501:8501"
+    environment:
+      - API_BASE_URL=http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy

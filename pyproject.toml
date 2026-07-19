@@ -1,0 +1,30 @@
+[project]
+name = "support-knowledge-copilot"
+version = "1.0.0"
+description = "Production-grade RAG system: hybrid retrieval, citation-verified generation, confidence-based no-answer handling."
+requires-python = ">=3.11"
+readme = "README.md"
+
+# Dependencies are managed via requirements.txt (see README) rather than
+# duplicated here, to keep a single source of truth for the exact pinned
+# versions used in both local venv and Docker builds. This file exists for
+# tool configuration and project metadata, not as an installable package
+# entry point — the project is run via `python scripts/<name>.py`, not
+# `pip install -e .` + console scripts.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.black]
+line-length = 110
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+exclude = ["venv", "chroma_db", "outputs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]  # line length handled by black/formatter, not a lint failure
